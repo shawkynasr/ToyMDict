@@ -1,213 +1,730 @@
+
 name: Build macOS (Intel & Apple Silicon) & Draft Release
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Custom version (leave empty to auto-increment from 1.11, e.g. 1.12)'
+        description: "Custom version (empty = auto-increment from 1.11)"
+        type: string
         required: false
-        default: ''
+        default: ""
+
+      create_release:
+        description: "Create a draft GitHub release"
+        type: boolean
+        required: true
+        default: true
+
   push:
     branches:
       - main
     tags:
-      - 'v*'
-      - '[0-9]+.[0-9]*'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+      - "v*"
+      - "[0-9]+.[0-9]*"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: toymdict-macos-release
+  cancel-in-progress: false
+
+env:
+  APP_NAME: ToyMDict
+  PYTHON_VERSION: "3.11"
+  BASE_VERSION: "1.11"
 
 jobs:
-  build-arm64:
-    name: Build (arm64)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-      - name: Install LZO C library via Homebrew
-        run: |
-          brew install lzo
-          LZO_PREFIX="$(brew --prefix lzo)"
-          {
-            echo "CPATH=${LZO_PREFIX}/include"
-            echo "LIBRARY_PATH=${LZO_PREFIX}/lib"
-            echo "CFLAGS=-I${LZO_PREFIX}/include"
-            echo "LDFLAGS=-L${LZO_PREFIX}/lib"
-          } >> "$GITHUB_ENV"
-      - name: Install Python dependencies and PyInstaller
-        run: |
-          python -m pip install --upgrade pip wheel setuptools
-          pip install -r requirements.txt
-          pip install pyinstaller
-      - name: Build ToyMDict.app with PyInstaller
-        run: |
-          pyinstaller --noconfirm --clean --onedir --windowed \
-            --name "ToyMDict" \
-            --add-data "variants.json:." \
-            --add-data "custom.css:." \
-            --add-data "web:web" \
-            --collect-submodules "libs" \
-            --collect-submodules "core" \
-            --collect-submodules "services" \
-            --collect-submodules "ui" \
-            --collect-submodules "utils" \
-            main.py
-          MACOS_BIN_DIR="dist/ToyMDict.app/Contents/MacOS"
-          cp -f variants.json "$MACOS_BIN_DIR/"
-          cp -f custom.css "$MACOS_BIN_DIR/"
-          cp -R web "$MACOS_BIN_DIR/"
-      - name: Ad-hoc sign app bundle and create DMG / ZIP
-        run: |
-          codesign --force --deep --sign - "dist/ToyMDict.app"
-          ditto -c -k --sequesterRsrc --keepParent "dist/ToyMDict.app" "dist/ToyMDict-macOS-AppleSilicon-arm64.zip"
-          mkdir -p dist/dmg_staging
-          cp -R "dist/ToyMDict.app" dist/dmg_staging/
-          ln -s /Applications dist/dmg_staging/Applications
-          hdiutil create -volname "ToyMDict" -srcfolder dist/dmg_staging -ov -format UDZO "dist/ToyMDict-macOS-AppleSilicon-arm64.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ToyMDict-macOS-AppleSilicon-arm64
-          path: |
-            dist/ToyMDict-macOS-AppleSilicon-arm64.dmg
-            dist/ToyMDict-macOS-AppleSilicon-arm64.zip
-          if-no-files-found: error
 
-  build-intel:
-    name: Build (x86_64)
-    runs-on: macos-15-intel
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-      - name: Install LZO C library via Homebrew
-        run: |
-          brew install lzo
-          LZO_PREFIX="$(brew --prefix lzo)"
-          {
-            echo "CPATH=${LZO_PREFIX}/include"
-            echo "LIBRARY_PATH=${LZO_PREFIX}/lib"
-            echo "CFLAGS=-I${LZO_PREFIX}/include"
-            echo "LDFLAGS=-L${LZO_PREFIX}/lib"
-          } >> "$GITHUB_ENV"
-      - name: Install Python dependencies and PyInstaller
-        run: |
-          python -m pip install --upgrade pip wheel setuptools
-          pip install -r requirements.txt
-          pip install pyinstaller
-      - name: Build ToyMDict.app with PyInstaller
-        run: |
-          pyinstaller --noconfirm --clean --onedir --windowed \
-            --name "ToyMDict" \
-            --add-data "variants.json:." \
-            --add-data "custom.css:." \
-            --add-data "web:web" \
-            --collect-submodules "libs" \
-            --collect-submodules "core" \
-            --collect-submodules "services" \
-            --collect-submodules "ui" \
-            --collect-submodules "utils" \
-            main.py
-          MACOS_BIN_DIR="dist/ToyMDict.app/Contents/MacOS"
-          cp -f variants.json "$MACOS_BIN_DIR/"
-          cp -f custom.css "$MACOS_BIN_DIR/"
-          cp -R web "$MACOS_BIN_DIR/"
-      - name: Ad-hoc sign app bundle and create DMG / ZIP
-        run: |
-          codesign --force --deep --sign - "dist/ToyMDict.app"
-          ditto -c -k --sequesterRsrc --keepParent "dist/ToyMDict.app" "dist/ToyMDict-macOS-Intel-x86_64.zip"
-          mkdir -p dist/dmg_staging
-          cp -R "dist/ToyMDict.app" dist/dmg_staging/
-          ln -s /Applications dist/dmg_staging/Applications
-          hdiutil create -volname "ToyMDict" -srcfolder dist/dmg_staging -ov -format UDZO "dist/ToyMDict-macOS-Intel-x86_64.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ToyMDict-macOS-Intel-x86_64
-          path: |
-            dist/ToyMDict-macOS-Intel-x86_64.dmg
-            dist/ToyMDict-macOS-Intel-x86_64.zip
-          if-no-files-found: error
+  # ============================================================
+  # 1. CHECK RELEASE SETTINGS
+  # ============================================================
 
-  draft-release:
-    name: Auto-Generate Draft Release
-    needs: [build-arm64, build-intel]
-    if: ${{ !cancelled() && needs.build-arm64.result == 'success' }}
+  check-release:
+    name: Check release settings
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    outputs:
+      version: ${{ steps.settings.outputs.version }}
+      tag: ${{ steps.settings.outputs.tag }}
+      commit: ${{ steps.settings.outputs.commit }}
+      create_release: ${{ steps.settings.outputs.create_release }}
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download available macOS artifacts
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          pattern: ToyMDict-macOS-*
-          path: release_assets
-          merge-multiple: true
-      - name: Determine next version (> 1.11)
-        id: next_version
+
+      - name: Validate required project files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for file in main.py requirements.txt variants.json custom.css; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::Missing required file: $file"
+              exit 1
+            fi
+          done
+
+          for directory in web libs core services ui utils; do
+            if [[ ! -d "$directory" ]]; then
+              echo "::error::Missing required directory: $directory"
+              exit 1
+            fi
+          done
+
+          echo "Required project files verified."
+
+      - name: Resolve and validate release settings
+        id: settings
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_VERSION: ${{ inputs.version }}
+          MANUAL_RELEASE: ${{ inputs.create_release }}
+          EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
+        shell: bash
         run: |
-          python3 - << 'EOF'
+          set -euo pipefail
+
+          python3 - <<'PY'
           import json
           import os
           import re
           import subprocess
 
-          input_ver = os.environ.get("INPUT_VERSION", "").strip()
-          ref_name = os.environ.get("REF_NAME", "").strip()
-          ref_type = os.environ.get("REF_TYPE", "").strip()
+          def run(*args):
+              return subprocess.check_output(
+                  args, text=True
+              ).strip()
 
-          if input_ver:
-              version = input_ver.lstrip("v")
-          elif ref_type == "tag" and re.match(r"^v?\d+\.\d+", ref_name):
-              version = ref_name.lstrip("v")
+          def fail(message):
+              print(f"::error::{message}")
+              raise SystemExit(1)
+
+          pattern = re.compile(r"v?(\d+)\.(\d+)")
+
+          input_version = os.environ.get(
+              "INPUT_VERSION", ""
+          ).strip()
+
+          event = os.environ["EVENT_NAME"]
+          ref_name = os.environ["REF_NAME"]
+          ref_type = os.environ["REF_TYPE"]
+
+          create_release = (
+              event != "workflow_dispatch"
+              or os.environ.get("MANUAL_RELEASE") == "true"
+          )
+
+          commit = run("git", "rev-parse", "HEAD")
+
+          tags = run("git", "tag", "-l").splitlines()
+
+          # Include draft releases and all paginated results.
+          release_pages = run(
+              "gh", "api",
+              "--paginate", "--slurp",
+              f"repos/{os.environ['GITHUB_REPOSITORY']}/releases",
+              "-F", "per_page=100",
+              "--method", "GET"
+          )
+
+          releases = [
+              release
+              for page in json.loads(release_pages)
+              for release in page
+          ]
+
+          if ref_type == "tag":
+              match = pattern.fullmatch(ref_name)
+
+              if not match:
+                  fail(f"Invalid version tag: {ref_name}")
+
+              version = f"{match[1]}.{match[2]}"
+              tag = ref_name
+
+              if input_version:
+                  custom = pattern.fullmatch(input_version)
+
+                  if not custom:
+                      fail("Invalid custom version.")
+
+                  if custom.groups() != match.groups():
+                      fail(
+                          "Custom version conflicts "
+                          "with the selected Git tag."
+                      )
+
+          elif input_version:
+              match = pattern.fullmatch(input_version)
+
+              if not match:
+                  fail(
+                      "Invalid custom version. "
+                      "Expected 1.12 or v1.12."
+                  )
+
+              version = f"{match[1]}.{match[2]}"
+              tag = input_version
+
           else:
-              candidates = [(1, 11)]
-              tags_out = subprocess.check_output(["git", "tag", "-l"], text=True)
-              for line in tags_out.splitlines():
-                  m = re.match(r"^v?(\d+)\.(\d+)$", line.strip())
-                  if m:
-                      candidates.append((int(m.group(1)), int(m.group(2))))
-
-              rel_out = subprocess.check_output(
-                  ["gh", "release", "list", "--limit", "100", "--json", "tagName,name"],
-                  text=True,
+              base = tuple(
+                  map(int, os.environ["BASE_VERSION"].split("."))
               )
-              for item in json.loads(rel_out):
-                  for field in (item.get("tagName") or "", item.get("name") or ""):
-                      m = re.search(r"(\d+)\.(\d+)", field)
-                      if m:
-                          candidates.append((int(m.group(1)), int(m.group(2))))
+
+              candidates = [base]
+
+              for value in tags + [
+                  r.get("tag_name", "") for r in releases
+              ]:
+                  match = pattern.fullmatch(value)
+
+                  if match:
+                      candidates.append(
+                          (int(match[1]), int(match[2]))
+                      )
 
               major, minor = max(candidates)
+
               version = f"{major}.{minor + 1}"
+              tag = version
+
+          if create_release:
+              # Prevent releasing different binaries under
+              # an equivalent version such as v1.12 / 1.12.
+              aliases = {version, f"v{version}"}
+
+              for existing_tag in tags:
+                  if existing_tag in aliases:
+                      if existing_tag != tag:
+                          fail(
+                              f"Equivalent tag already exists: "
+                              f"{existing_tag}"
+                          )
+
+                      tagged_commit = run(
+                          "git", "rev-parse",
+                          f"refs/tags/{tag}^{{commit}}"
+                      )
+
+                      if tagged_commit != commit:
+                          fail(
+                              f"Tag {tag} points to a "
+                              "different commit."
+                          )
+
+              for release in releases:
+                  existing_tag = release.get("tag_name", "")
+
+                  if existing_tag not in aliases:
+                      continue
+
+                  if existing_tag != tag:
+                      fail(
+                          "Equivalent release already exists: "
+                          f"{existing_tag}"
+                      )
+
+                  if not release.get("draft", False):
+                      fail(
+                          f"Release {tag} is already published."
+                      )
+
+                  # Avoid silently replacing an existing draft
+                  # whose original build commit is uncertain.
+                  if tag not in tags:
+                      fail(
+                          f"Draft {tag} already exists without "
+                          "a verifiable Git tag. Use a new version "
+                          "or remove the old draft first."
+                      )
+
+          outputs = {
+              "version": version,
+              "tag": tag,
+              "commit": commit,
+              "create_release": str(create_release).lower(),
+          }
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"version={version}\n")
-              f.write(f"tag={version}\n")
-          print(f"Resolved next release version: {version}")
-          EOF
-      - name: Create GitHub Draft Release
+              for key, value in outputs.items():
+                  f.write(f"{key}={value}\n")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## Release settings\n\n")
+              f.write("| Setting | Value |\n")
+              f.write("|---|---|\n")
+
+              for key, value in outputs.items():
+                  f.write(f"| {key} | {value} |\n")
+
+          print(f"Version: {version}")
+          print(f"Release tag: {tag}")
+          print(f"Commit: {commit}")
+          print(f"Create release: {create_release}")
+          PY
+
+  # ============================================================
+  # 2. BUILD macOS — APPLE SILICON & INTEL
+  # ============================================================
+
+  build-macos:
+    name: Build (${{ matrix.arch }})
+    needs: check-release
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            platform: AppleSilicon-arm64
+
+          - arch: x86_64
+            runner: macos-15-intel
+            platform: Intel-x86_64
+
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      ASSET_NAME: ToyMDict-macOS-${{ matrix.platform }}
+
+    steps:
+      - name: Checkout validated commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check-release.outputs.commit }}
+
+      - name: Verify runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sw_vers
+          uname -m
+
+          if [[ "$(uname -m)" != "$TARGET_ARCH" ]]; then
+            echo "::error::Unexpected runner architecture."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Verify Python architecture
+        shell: bash
+        run: |
+          python --version
+
+          python - <<'PY'
+          import os
+          import platform
+
+          actual = platform.machine()
+          expected = os.environ["TARGET_ARCH"]
+
+          print(f"Python architecture: {actual}")
+
+          if actual != expected:
+              raise SystemExit(
+                  f"Expected {expected}, found {actual}"
+              )
+          PY
+
+      - name: Install LZO C library via Homebrew
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if ! brew list --versions lzo >/dev/null 2>&1; then
+            brew install lzo
+          fi
+
+          LZO_PREFIX="$(brew --prefix lzo)"
+
+          {
+            echo "CPATH=${LZO_PREFIX}/include"
+            echo "LIBRARY_PATH=${LZO_PREFIX}/lib"
+            echo "CFLAGS=-I${LZO_PREFIX}/include"
+            echo "LDFLAGS=-L${LZO_PREFIX}/lib"
+          } >> "$GITHUB_ENV"
+
+          echo "LZO prefix: $LZO_PREFIX"
+
+      - name: Install Python dependencies and PyInstaller
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+          python -m pip check
+
+          python -m PyInstaller --version
+
+      - name: Validate Python source
+        shell: bash
+        run: |
+          python -m compileall -q \
+            main.py libs core services ui utils
+
+      - name: Build ToyMDict.app with PyInstaller
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python -m PyInstaller \
+            --noconfirm \
+            --clean \
+            --onedir \
+            --windowed \
+            --name "$APP_NAME" \
+            --target-architecture "$TARGET_ARCH" \
+            --add-data "variants.json:." \
+            --add-data "custom.css:." \
+            --add-data "web:web" \
+            --collect-submodules "libs" \
+            --collect-submodules "core" \
+            --collect-submodules "services" \
+            --collect-submodules "ui" \
+            --collect-submodules "utils" \
+            main.py
+
+          MACOS_BIN_DIR="dist/${APP_NAME}.app/Contents/MacOS"
+
+          # Retain existing resource layout for compatibility.
+          cp -f variants.json "$MACOS_BIN_DIR/"
+          cp -f custom.css "$MACOS_BIN_DIR/"
+          cp -R web "$MACOS_BIN_DIR/"
+
+      - name: Verify app bundle and architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP="dist/${APP_NAME}.app"
+          BINARY="$APP/Contents/MacOS/$APP_NAME"
+
+          test -d "$APP"
+          test -x "$BINARY"
+          test -f "$APP/Contents/Info.plist"
+
+          test -f "$APP/Contents/MacOS/variants.json"
+          test -f "$APP/Contents/MacOS/custom.css"
+          test -d "$APP/Contents/MacOS/web"
+
+          file "$BINARY"
+          lipo -verify_arch "$TARGET_ARCH" "$BINARY"
+
+          plutil -lint "$APP/Contents/Info.plist"
+
+      - name: Ad-hoc sign and verify app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP="dist/${APP_NAME}.app"
+
+          codesign --force --deep --sign - "$APP"
+
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Create ZIP archive
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p release_assets
+
+          ditto -c -k \
+            --sequesterRsrc \
+            --keepParent \
+            "dist/${APP_NAME}.app" \
+            "release_assets/${ASSET_NAME}.zip"
+
+          unzip -tq "release_assets/${ASSET_NAME}.zip"
+
+      - name: Create DMG installer
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf dist/dmg_staging
+          mkdir -p dist/dmg_staging
+
+          ditto \
+            "dist/${APP_NAME}.app" \
+            "dist/dmg_staging/${APP_NAME}.app"
+
+          ln -s /Applications dist/dmg_staging/Applications
+
+          hdiutil create \
+            -volname "$APP_NAME" \
+            -srcfolder dist/dmg_staging \
+            -ov \
+            -format UDZO \
+            "release_assets/${ASSET_NAME}.dmg"
+
+          hdiutil verify "release_assets/${ASSET_NAME}.dmg"
+
+      - name: Generate and verify SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd release_assets
+
+          for asset in *.dmg *.zip; do
+            shasum -a 256 "$asset" > "$asset.sha256"
+            shasum -a 256 -c "$asset.sha256"
+          done
+
+          ls -lh
+
+      - name: Upload macOS build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET_NAME }}
+          path: |
+            release_assets/*.dmg
+            release_assets/*.zip
+            release_assets/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Build summary
+        shell: bash
+        run: |
+          {
+            echo "## ToyMDict macOS build"
+            echo ""
+            echo "| Setting | Value |"
+            echo "|---|---|"
+            echo "| Version | $RELEASE_VERSION |"
+            echo "| Architecture | $TARGET_ARCH |"
+            echo "| Python | $(python --version) |"
+            echo "| App signature | Verified |"
+            echo "| DMG | Verified |"
+            echo "| ZIP | Verified |"
+            echo "| SHA-256 | Verified |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ============================================================
+  # 3. CREATE DRAFT RELEASE
+  # ============================================================
+
+  draft-release:
+    name: Create draft release
+
+    needs:
+      - check-release
+      - build-macos
+
+    if: >-
+      ${{
+        success() &&
+        needs.check-release.outputs.create_release == 'true'
+      }}
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      contents: write
+
+    env:
+      RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
+      RELEASE_TAG: ${{ needs.check-release.outputs.tag }}
+      RELEASE_COMMIT: ${{ needs.check-release.outputs.commit }}
+
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ToyMDict-macOS-*
+          path: release_assets
+          merge-multiple: true
+
+      - name: Verify all release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          cd release_assets
+
+          expected=(
+            "ToyMDict-macOS-AppleSilicon-arm64.dmg"
+            "ToyMDict-macOS-AppleSilicon-arm64.zip"
+            "ToyMDict-macOS-Intel-x86_64.dmg"
+            "ToyMDict-macOS-Intel-x86_64.zip"
+          )
+
+          for asset in "${expected[@]}"; do
+            if [[ ! -s "$asset" || ! -s "$asset.sha256" ]]; then
+              echo "::error::Missing release asset: $asset"
+              exit 1
+            fi
+
+            sha256sum -c "$asset.sha256"
+          done
+
+          files=(*)
+
+          if [[ ${#files[@]} -ne 8 ]]; then
+            echo "::error::Expected exactly 8 release files."
+            exit 1
+          fi
+
+          ls -lh
+
+      - name: Revalidate release and tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["RELEASE_VERSION"]
+          commit = os.environ["RELEASE_COMMIT"]
+
+          aliases = {version, f"v{version}"}
+
+          def api(path):
+              return json.loads(
+                  subprocess.check_output(
+                      ["gh", "api", path],
+                      text=True
+                  )
+              )
+
+          def fail(message):
+              print(f"::error::{message}")
+              raise SystemExit(1)
+
+          refs = json.loads(
+              subprocess.check_output(
+                  [
+                      "gh", "api", "--paginate", "--slurp",
+                      f"repos/{repo}/git/matching-refs/tags/"
+                  ],
+                  text=True
+              )
+          )
+
+          existing_tag = False
+
+          for page in refs:
+              for ref in page:
+                  name = ref["ref"].removeprefix("refs/tags/")
+
+                  if name not in aliases:
+                      continue
+
+                  if name != tag:
+                      fail(f"Equivalent tag now exists: {name}")
+
+                  obj = ref["object"]
+
+                  while obj["type"] == "tag":
+                      obj = api(
+                          f"repos/{repo}/git/tags/{obj['sha']}"
+                      )["object"]
+
+                  if obj["sha"] != commit:
+                      fail("Release tag points to another commit.")
+
+                  existing_tag = True
+
+          pages = json.loads(
+              subprocess.check_output(
+                  [
+                      "gh", "api", "--paginate", "--slurp",
+                      f"repos/{repo}/releases"
+                  ],
+                  text=True
+              )
+          )
+
+          for page in pages:
+              for release in page:
+                  name = release.get("tag_name", "")
+
+                  if name not in aliases:
+                      continue
+
+                  if name != tag:
+                      fail(f"Equivalent release now exists: {name}")
+
+                  if not release.get("draft"):
+                      fail("Release is already published.")
+
+                  if not existing_tag:
+                      fail("Existing draft has no verified tag.")
+
+          print("Release settings revalidated.")
+          PY
+
+      - name: Create GitHub draft release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.next_version.outputs.tag }}
-          name: ${{ steps.next_version.outputs.version }}
+          token: ${{ github.token }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ env.RELEASE_COMMIT }}
+          name: ToyMDict ${{ env.RELEASE_VERSION }}
           draft: true
+          prerelease: false
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release_assets/*.dmg
             release_assets/*.zip
+            release_assets/*.sha256
+
+      - name: Release summary
+        shell: bash
+        run: |
+          {
+            echo "## ToyMDict draft release"
+            echo ""
+            echo "**Version:** $RELEASE_VERSION"
+            echo ""
+            echo "**Tag:** $RELEASE_TAG"
+            echo ""
+            echo "**Commit:** $RELEASE_COMMIT"
+            echo ""
+            echo "| Release asset | Status |"
+            echo "|---|---|"
+            echo "| Apple Silicon DMG | Verified |"
+            echo "| Apple Silicon ZIP | Verified |"
+            echo "| Intel DMG | Verified |"
+            echo "| Intel ZIP | Verified |"
+            echo "| SHA-256 checksums | Verified |"
+            echo ""
+            echo "[Open GitHub Releases](https://github.com/$GITHUB_REPOSITORY/releases)"
+          } >> "$GITHUB_STEP_SUMMARY"
