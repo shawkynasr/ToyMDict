@@ -431,7 +431,24 @@ jobs:
           test -d "$APP/Contents/MacOS/web"
 
           file "$BINARY"
-          lipo -verify_arch "$TARGET_ARCH" "$BINARY"
+          case "$TARGET_ARCH" in
+            arm64|x86_64) EXPECTED_ARCH="$TARGET_ARCH" ;;
+            *)
+              echo "::error::Unsupported architecture: $TARGET_ARCH"
+              exit 1
+              ;;
+          esac
+
+          ACTUAL_ARCH="$(lipo "$BINARY" -archs)"
+          echo "Expected architecture: $EXPECTED_ARCH"
+          echo "Detected architecture: $ACTUAL_ARCH"
+
+          if [[ "$ACTUAL_ARCH" != "$EXPECTED_ARCH" ]]; then
+            echo "::error::Architecture mismatch"
+            exit 1
+          fi
+
+          echo "Architecture verification passed."
 
           plutil -lint "$APP/Contents/Info.plist"
 
