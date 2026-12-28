@@ -1,9 +1,21 @@
-
 name: Build macOS (Intel & Apple Silicon) & Draft Release
 
 on:
   workflow_dispatch:
     inputs:
+      arm_runner:
+        description: "Apple Silicon runner"
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
+          - macos-latest
+      arm_only:
+        description: "Build only Apple Silicon (artifacts only, no draft)"
+        type: boolean
+        default: false
+
       version:
         description: "Custom version (empty = auto-increment from 1.11)"
         type: string
@@ -11,7 +23,7 @@ on:
         default: ""
 
       create_release:
-        description: "Create a draft GitHub release"
+        description: "Create a draft release (non-fork, both architectures only)"
         type: boolean
         required: true
         default: true
@@ -47,6 +59,7 @@ jobs:
     timeout-minutes: 5
 
     outputs:
+      matrix: ${{ steps.settings.outputs.matrix }}
       version: ${{ steps.settings.outputs.version }}
       tag: ${{ steps.settings.outputs.tag }}
       commit: ${{ steps.settings.outputs.commit }}
@@ -83,6 +96,9 @@ jobs:
         id: settings
         env:
           GH_TOKEN: ${{ github.token }}
+          ARM_RUNNER: ${{ inputs.arm_runner || 'macos-26' }}
+          ARM_ONLY: ${{ inputs.arm_only }}
+          IS_FORK: ${{ github.event.repository.fork }}
           INPUT_VERSION: ${{ inputs.version }}
           MANUAL_RELEASE: ${{ inputs.create_release }}
           EVENT_NAME: ${{ github.event_name }}
@@ -117,10 +133,24 @@ jobs:
           ref_name = os.environ["REF_NAME"]
           ref_type = os.environ["REF_TYPE"]
 
+          arm_runner = os.environ["ARM_RUNNER"]
+          if arm_runner not in {"macos-26", "macos-15", "macos-latest"}:
+              fail("Unsupported Apple Silicon runner")
+          arm_only = event == "workflow_dispatch" and os.environ.get("ARM_ONLY") == "true"
+          builds = [
+              {"arch": "arm64", "runner": arm_runner, "platform": "AppleSilicon-arm64"}
+          ]
+          if not arm_only:
+              builds.append({
+                  "arch": "x86_64", "runner": "macos-15-intel", "platform": "Intel-x86_64"
+              })
           create_release = (
-              event != "workflow_dispatch"
-              or os.environ.get("MANUAL_RELEASE") == "true"
+              os.environ.get("IS_FORK") == "false"
+              and not arm_only
+              and (event == "push" or os.environ.get("MANUAL_RELEASE") == "true")
           )
+          if not create_release:
+              print("Artifacts only. No draft will be created.")
 
           commit = run("git", "rev-parse", "HEAD")
 
@@ -247,6 +277,7 @@ jobs:
                       )
 
           outputs = {
+              "matrix": json.dumps({"include": builds}, separators=(",", ":")),
               "version": version,
               "tag": tag,
               "commit": commit,
@@ -285,15 +316,7 @@ jobs:
     strategy:
       fail-fast: false
 
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-            platform: AppleSilicon-arm64
-
-          - arch: x86_64
-            runner: macos-15-intel
-            platform: Intel-x86_64
+      matrix: ${{ fromJSON(needs.check-release.outputs.matrix) }}
 
     env:
       RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
@@ -376,6 +399,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller
           python -m pip check
+          python -c 'import lzo, xxhash, lxml.etree, webview, pyperclip; print("Native imports passed")'
 
           python -m PyInstaller --version
 
@@ -558,6 +582,7 @@ jobs:
     if: >-
       ${{
         success() &&
+        github.event.repository.fork == false &&
         needs.check-release.outputs.create_release == 'true'
       }}
 
